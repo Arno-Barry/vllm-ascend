@@ -4,13 +4,17 @@
 import base64
 import importlib.util
 import io
+import json
 import unittest
+from pathlib import Path
 
 import numpy as np
 
 from tools.moeving.capture_routes import build_home_x, decode_routed_experts, to_layer_major
 from tools.moeving.check_predictions import average_ranks, spearman_rank_correlation
 from tools.moeving.fit_profile import fit_comm, fit_compute
+
+EXAMPLE_MEASUREMENTS = Path(__file__).resolve().parents[1] / "moeving" / "calibration_measurements.example.json"
 
 
 class TestCaptureRoutesHelpers(unittest.TestCase):
@@ -42,6 +46,14 @@ class TestCaptureRoutesHelpers(unittest.TestCase):
 
 
 class TestFitProfileTools(unittest.TestCase):
+    def test_example_measurements_are_schema_complete(self):
+        payload = json.loads(EXAMPLE_MEASUREMENTS.read_text(encoding="utf-8"))
+        self.assertIs(payload["synthetic"], True)
+        fitted = fit_comm(payload)
+        self.assertGreater(fitted["bandwidth_bytes_per_ns"], 0.0)
+        self.assertGreaterEqual(len(payload["compute_samples"]), 4)
+        self.assertGreaterEqual(len(payload["comm_samples"]), 2)
+
     def test_fit_comm_recovers_startup_and_bandwidth(self):
         sizes = np.array([1024, 8192, 32768, 131072], dtype=np.float64)
         expected_startup = 2500.0

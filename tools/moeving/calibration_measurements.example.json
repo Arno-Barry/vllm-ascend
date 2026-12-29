@@ -1,0 +1,44 @@
+{
+  "_note": "SYNTHETIC starter data, not an A3 measurement. Replace every latency_ns (and counts/bytes as needed) with real A3 msprof/microbenchmark values, then set synthetic to false.",
+  "synthetic": true,
+  "compute_samples": [
+    {
+      "expert_counts": [0, 0, 0, 0, 0, 0, 0, 0],
+      "latency_ns": 0.0
+    },
+    {
+      "expert_counts": [64, 0, 0, 0, 0, 0, 0, 0],
+      "latency_ns": 18160.0
+    },
+    {
+      "expert_counts": [512, 128, 0, 0, 0, 0, 0, 0],
+      "latency_ns": 21600.0
+    },
+    {
+      "expert_counts": [2048, 512, 256, 0, 0, 0, 0, 0],
+      "latency_ns": 49040.0
+    },
+    {
+      "expert_counts": [4096, 2048, 1024, 512, 256, 0, 0, 0],
+      "latency_ns": 121840.0
+    }
+  ],
+  "comm_samples": [
+    {
+      "bytes_per_flow": 4096,
+      "latency_ns": 3051.2
+    },
+    {
+      "bytes_per_flow": 16384,
+      "latency_ns": 3204.8
+    },
+    {
+      "bytes_per_flow": 65536,
+      "latency_ns": 3819.2
+    },
+    {
+      "bytes_per_flow": 262144,
+      "latency_ns": 6276.8
+    }
+  ]
+}

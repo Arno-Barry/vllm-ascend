@@ -296,6 +296,8 @@ def main() -> int:
     measurements = json.loads(args.measurements.read_text(encoding="utf-8-sig"))
     if not isinstance(measurements, dict):
         raise ValueError("measurements JSON must be an object")
+    if measurements.get("synthetic") is True:
+        print("WARNING: measurements are marked synthetic; the fitted profile is not A3 calibration.")
     measurements["tile_tokens_grid"] = _positive_int_list(args.tile_tokens, "tile-tokens")
     measurements["concurrent_tiles_grid"] = _positive_int_list(args.concurrent_tiles, "concurrent-tiles")
     profile, report = build_profile(

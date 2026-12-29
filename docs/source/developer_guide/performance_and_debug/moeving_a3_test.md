@@ -117,6 +117,12 @@ msprof --dynamic=on --pid=<npu_worker_pid> --output=./msprof_profile
 Keep profiling runs separate from timing runs. Do not mix MC2 and AllToAll
 samples in one profile.
 
+`tools/moeving/calibration_measurements.example.json` is a schema-complete
+synthetic starter. It is useful for testing the fitter, but it is explicitly
+marked `"synthetic": true` and must not be used as A3 calibration data. Copy it
+to your work directory, replace the latencies/histograms/payloads with measured
+values, and set `"synthetic": false`.
+
 ## 3. Fit the profile
 
 ```bash
