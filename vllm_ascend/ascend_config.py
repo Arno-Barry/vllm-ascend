@@ -394,11 +394,83 @@ def validate_expert_placement_path(path: Any, field_name: str = "eplb_config.exp
     return normalized
 
 
-# Keys of additional_config.eplb_config (and of its stair_config) that the
-# Model Runner V2 EPLB supports. Any other key is warned about and left out of
-# the typed config.
-_V2_EPLB_CONFIG_FIELDS = frozenset({"load_collection_phase", "mode", "expert_placement_path", "stair_config"})
+def validate_moeving_path(path: Any, field_name: str, suffix: str) -> str | None:
+    if path is None:
+        return None
+    if not isinstance(path, str):
+        raise ValueError(f"{field_name} must point to a {suffix} file.")
+    normalized = path.strip()
+    basename = os.path.basename(normalized)
+    if not normalized or not basename.endswith(suffix) or basename == suffix or os.path.isdir(normalized):
+        raise ValueError(f"{field_name} must point to a {suffix} file.")
+    return normalized
+
+
+@config(config=ConfigDict(frozen=True))
+class MoevingConfig:
+    """Configuration for the experimental MRv2 MoEving placement policy.
+
+    The Phase-1 policy consumes a pre-captured routed step (``.npz``) and a
+    calibrated platform profile (``.json``) to optimize a single-copy placement.
+    ``hidden_size`` and the dtype byte widths must describe the payload used by
+    the actual Dispatch and Combine paths of the target model.
+    """
+
+    profile_path: str | None = None
+    trace_path: str | None = None
+    hidden_size: int | None = None
+    activation_dtype_bytes: int = 2
+    output_dtype_bytes: int = 2
+    max_evaluations: int = 4096
+    max_passes: int = 8
+    allow_full_sweep: bool = True
+
+    @field_validator("profile_path", mode="before")
+    @classmethod
+    def _validate_profile_path(cls, value: Any) -> str | None:
+        return validate_moeving_path(value, "moeving_config.profile_path", ".json")
+
+    @field_validator("trace_path", mode="before")
+    @classmethod
+    def _validate_trace_path(cls, value: Any) -> str | None:
+        return validate_moeving_path(value, "moeving_config.trace_path", ".npz")
+
+    @field_validator(
+        "hidden_size",
+        "activation_dtype_bytes",
+        "output_dtype_bytes",
+        "max_evaluations",
+        "max_passes",
+        mode="before",
+    )
+    @classmethod
+    def _reject_bool(cls, value: Any) -> Any:
+        if isinstance(value, bool):
+            raise ValueError("moeving_config numeric fields must not be booleans")
+        return value
+
+    @model_validator(mode="after")
+    def _validate_config(self):
+        if self.hidden_size is not None and (
+            isinstance(self.hidden_size, bool) or not isinstance(self.hidden_size, int) or self.hidden_size < 1
+        ):
+            raise ValueError("moeving_config.hidden_size must be a positive integer")
+        for name in ("activation_dtype_bytes", "output_dtype_bytes", "max_evaluations", "max_passes"):
+            value = getattr(self, name)
+            if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+                raise ValueError(f"moeving_config.{name} must be a positive integer")
+        if not isinstance(self.allow_full_sweep, bool):
+            raise ValueError("moeving_config.allow_full_sweep must be a boolean")
+        return self
+
+
+# Keys of additional_config.eplb_config (and of its nested policy configs) that
+# Model Runner V2 EPLB supports. Any other key is warned about and ignored.
+_V2_EPLB_CONFIG_FIELDS = frozenset(
+    {"load_collection_phase", "mode", "expert_placement_path", "stair_config", "moeving_config"}
+)
 _V2_STAIR_CONFIG_FIELDS = frozenset(StairConfig.__dataclass_fields__)
+_V2_MOEVING_CONFIG_FIELDS = frozenset(MoevingConfig.__dataclass_fields__)
 
 
 @config
@@ -410,6 +482,7 @@ class EplbConfig:
     load_collection_phase: str = "all"
     mode: Literal["dynamic", "static"] = "dynamic"
     stair_config: StairConfig = dataclasses.field(default_factory=StairConfig)
+    moeving_config: MoevingConfig = dataclasses.field(default_factory=MoevingConfig)
     expert_placement_path: str | None = None
 
     @classmethod
@@ -429,14 +502,23 @@ class EplbConfig:
         unsupported_stair_fields = (
             sorted(set(stair_config) - _V2_STAIR_CONFIG_FIELDS) if isinstance(stair_config, dict) else []
         )
-        if unsupported_fields or unsupported_stair_fields:
-            ignored_fields = unsupported_fields + [f"stair_config.{field}" for field in unsupported_stair_fields]
+        moeving_config = eplb_config.get("moeving_config")
+        unsupported_moeving_fields = (
+            sorted(set(moeving_config) - _V2_MOEVING_CONFIG_FIELDS) if isinstance(moeving_config, dict) else []
+        )
+        if unsupported_fields or unsupported_stair_fields or unsupported_moeving_fields:
+            ignored_fields = (
+                unsupported_fields
+                + [f"stair_config.{field}" for field in unsupported_stair_fields]
+                + [f"moeving_config.{field}" for field in unsupported_moeving_fields]
+            )
             # warning_once drops repeated messages, so it takes one formatted
             # string: its arguments have to be hashable, and lists are not.
             message = (
                 "Model Runner V2 EPLB currently supports only these parameters: "
                 f"additional_config.eplb_config fields {sorted(_V2_EPLB_CONFIG_FIELDS)}; "
-                f"stair_config fields {sorted(_V2_STAIR_CONFIG_FIELDS)}. "
+                f"stair_config fields {sorted(_V2_STAIR_CONFIG_FIELDS)}; "
+                f"moeving_config fields {sorted(_V2_MOEVING_CONFIG_FIELDS)}. "
                 f"The following parameters are unsupported and will be ignored: {ignored_fields}."
             )
             logger.warning_once(message)
@@ -444,6 +526,10 @@ class EplbConfig:
             if isinstance(stair_config, dict):
                 fields["stair_config"] = {
                     key: value for key, value in stair_config.items() if key in _V2_STAIR_CONFIG_FIELDS
+                }
+            if isinstance(moeving_config, dict):
+                fields["moeving_config"] = {
+                    key: value for key, value in moeving_config.items() if key in _V2_MOEVING_CONFIG_FIELDS
                 }
             eplb_config = fields
         return cls(**eplb_config)  # type: ignore[call-arg]
@@ -1370,6 +1456,23 @@ class AscendConfig:
         # configuration without --enable-eplb reports --enable-eplb and not the path.
         if self.eplb_config.mode == "static" and self.eplb_config.expert_placement_path is None:
             raise ValueError("Static EPLB requires additional_config.eplb_config.expert_placement_path.")
+        if parallel_config.enable_eplb and parallel_config.eplb_config.policy == "moeving":
+            moeving_config = self.eplb_config.moeving_config
+            missing = [
+                name
+                for name in ("profile_path", "trace_path", "hidden_size")
+                if getattr(moeving_config, name) is None
+            ]
+            if missing:
+                raise ValueError(
+                    "Moeving EPLB requires additional_config.eplb_config.moeving_config fields: "
+                    + ", ".join(missing)
+                )
+            if parallel_config.eplb_config.num_redundant_experts not in (None, 0):
+                raise ValueError(
+                    "Moeving EPLB currently supports single-copy placements only; "
+                    "set eplb_config.num_redundant_experts=0."
+                )
         # Phase-filtered load collection is not supported with data parallelism
         # yet: owner-counted MoE paths cannot tell which DP rank sent a token,
         # so a mixed-phase step is dropped and the other phase's windows starve.

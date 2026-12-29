@@ -34,7 +34,7 @@ from vllm_ascend.distributed.eplb.placement import ACTIVE_STATIC_CONTROLLER
 from vllm_ascend.utils import vllm_version_is
 
 _PATCH_MARKER = "_vllm_ascend_eplb_patch"
-_ASCEND_EPLB_POLICIES = ("default", "stair")
+_ASCEND_EPLB_POLICIES = ("default", "stair", "moeving")
 # Sentinel telling build_expert_params_mapping to omit redundant weight aliases
 # when static EPLB maps logical expert IDs directly to local slots.
 _STATIC_EXPERT_MAPPING_EP_SIZE = -1
@@ -237,7 +237,7 @@ def _patch_eplb_policy_config() -> None:
     policy_field = getattr(config_cls, "__dataclass_fields__", {}).get("policy")
     if policy_field is None:
         raise RuntimeError("Unsupported vLLM EPLB contract: policy field is missing.")
-    policy_type = Literal["default", "stair"]
+    policy_type = Literal["default", "stair", "moeving"]
     if get_args(policy_field.type) == _ASCEND_EPLB_POLICIES and policy_field.default == "stair":
         return
 
@@ -249,13 +249,14 @@ def _patch_eplb_policy_config() -> None:
 
     @wraps(original_validator)
     def _validate_with_stair(config):
-        if config.policy != "stair":
+        if config.policy not in ("stair", "moeving"):
             return original_validator(config)
+        selected_policy = config.policy
         config.policy = "default"
         try:
             return original_validator(config)
         finally:
-            config.policy = "stair"
+            config.policy = selected_policy
 
     validator.func = _validate_with_stair
 

@@ -163,7 +163,7 @@ vLLM Ascend uses the upstream `EPLBConfig` fields:
 | `step_interval` | No | positive integer | `3000` | Interval between expert rearrangements. If it exceeds `window_size`, only the last `window_size` steps of metrics are used. |
 | `num_redundant_experts` | No | non-negative integer | `0` | Number of redundant physical experts. Must be `0` on A2. `(num_experts + num_redundant_experts)` must be divisible by the expert-parallel size. |
 | `use_async` | No | `true` / `false` | `true` | Ascend always runs EPLB asynchronously. `false` is normalized to `true` with a warning. |
-| `policy` | No | `stair`, `default` | `stair` on Ascend | Select `stair` for the Ascend policy or `default` for upstream-policy comparison experiments. |
+| `policy` | No | `stair`, `default`, `moeving` | `stair` on Ascend | Select `stair` for the Ascend policy, `default` for upstream-policy comparison experiments, or `moeving` for the experimental CPU-evaluator policy. |
 | `log_balancedness` | No | `true` / `false` | `false` | Log expert balancedness metrics. Incurs extra communication; recommended to leave disabled and only enable it temporarily when debugging. Do not set it in production configuration. |
 | `log_balancedness_interval` | No | positive integer | `1` | Interval between balancedness log entries. Only relevant when `log_balancedness` is explicitly enabled for debugging. |
 | `communicator` | No | `hixl`, `torch_gloo`, unset | Auto (`None`) on Ascend | Leave unset to use HIXL when available and Gloo otherwise; set `hixl` or `torch_gloo` to select a backend explicitly. |
@@ -184,11 +184,43 @@ above deviate from them, and when to do the same:
 These fields may also be passed together as JSON through `--eplb-config`.
 Keep upstream fields in `--eplb-config`; Ascend EPLB fields under
 `additional_config.eplb_config` are `load_collection_phase`, `mode`,
-`expert_placement_path`, and `stair_config`.
+`expert_placement_path`, `stair_config`, and `moeving_config`.
 
 Ascend extends the upstream `policy` field without adding a second selector.
 For example, use `--eplb-config.policy default` to run the upstream policy;
-omit it or set it to `stair` to run STAIR.
+omit it or set it to `stair` to run STAIR, or set it to `moeving` for the
+experimental MoEving policy.
+
+### MoEving (experimental)
+
+`policy=moeving` runs the MoEving CPU evaluator and warm-start optimizer in the
+existing asynchronous EPLB planning path. This initial adapter is single-copy
+and trace-snapshot based:
+
+- `num_redundant_experts` must be `0`;
+- it requires a calibrated `moeving-profile-v1` JSON file and a routed `.npz`
+  trace through `additional_config.eplb_config.moeving_config`;
+- it does not capture live routes or react to drift yet.
+
+```bash
+vllm serve Qwen/Qwen3-30B-A3B \
+  --tensor-parallel-size 16 \
+  --enable-expert-parallel \
+  --enable-eplb \
+  --eplb-config.policy moeving \
+  --additional-config '{
+    "eplb_config": {
+      "moeving_config": {
+        "profile_path": "/data/moeving/profile.json",
+        "trace_path": "/data/moeving/routes.npz",
+        "hidden_size": 2048
+      }
+    }
+  }'
+```
+
+See the [MoEving design document](../../developer_guide/Design_Documents/moeving_eplb.md)
+for the trace schema, profile fields, and scope limits.
 
 ### Static Deployment Import
 

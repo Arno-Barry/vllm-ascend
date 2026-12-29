@@ -1,9 +1,11 @@
-# MoEving EPLB on Ascend: Phase-1 CPU Reference
+# MoEving EPLB on Ascend: CPU Reference and Policy Adapter
 
-This page defines the first implementation milestone for a MoEving-style
-expert-placement policy in vLLM Ascend. The reference implementation lives in
-`vllm_ascend/distributed/eplb/moeving/` and runs entirely on the CPU. It is a
-foundation for a later EPLB policy adapter, not a serving-path integration.
+This page defines the CPU reference implementation and its EPLB policy adapter
+for a MoEving-style expert-placement policy in vLLM Ascend. The reference
+implementation lives in `vllm_ascend/distributed/eplb/moeving/` and runs
+entirely on the CPU. The policy adapter lives in
+`vllm_ascend/distributed/eplb/policy/moeving.py` and is selected with
+`--eplb-config.policy moeving`.
 
 The paper, [Beyond Token Balance: Chasing the Drifting Optimum of Expert
 Placement in MoE Serving](https://arxiv.org/abs/2612.37069), separates placement
@@ -24,12 +26,14 @@ In scope:
 - A warm-start swap optimizer with a strict-improvement rule and an explicit
   evaluation budget.
 - CPU-only behavior tests using synthetic profiles.
+- A registered `MoevingEplbPolicy` that consumes a pre-captured routed trace
+  and emits an explicit source/slot reuse of the Ascend EPLB transfer path.
 
 Out of scope for this milestone:
 
 - NPU measurements, trace capture, or Ascend performance claims.
-- Registration in `EplbConfig`, the EPLB policy factory, or the serving
-  runtime.
+- Live routed-trace capture and drift-triggered re-planning; the policy adapter
+  currently consumes one fixed `.npz` trace per deployment.
 - Request- or semantic-drift triggers, or cross-cluster request scheduling.
 - Redundant-expert routing or per-token replica assignment.
 - The GPU CTA-wave formula, NVLink/PCIe profiles, or the authors' vLLM 0.18
@@ -59,6 +63,8 @@ flowchart LR
 | `eplb/moeving/work.py` | `MappedLayerWork` and `MappedStepWork` |
 | `eplb/moeving/evaluator.py` | Lowering, settled per-layer evaluation, and bottleneck ranks |
 | `eplb/moeving/optimizer.py` | Warm-start swap search and search budget |
+| `eplb/moeving/plan.py` | Pure-CPU conversion from target owners to aligned placement and explicit source coordinates |
+| `eplb/policy/moeving.py` | EPLB policy adapter, explicit source/slot plan, and worker statistics hook |
 
 ## Quick start with a synthetic profile
 
@@ -173,6 +179,88 @@ The optimizer does not use the paper's LP lower bound, replica search, or
 bottleneck-specific move families in Phase 1. Those require a calibrated
 evaluator and a valid Ascend-specific lower-bound derivation.
 
+## Policy adapter and registration
+
+`MoevingEplbPolicy` implements the upstream `AbstractEplbPolicy` contract and
+uses the Ascend EPLB custom-statistics path. It defines
+`prepare_local_load_stats` and receives `AscendEplbStats` plus the current
+physical-to-logical mapping. The policy is registered under
+`--eplb-config.policy moeving`; `stair` remains the platform default.
+
+The Phase-1 adapter is deliberately single-copy and trace-snapshot based:
+
+- It requires `num_redundant_experts=0` and rejects physical maps containing
+  duplicate logical experts.
+- It loads one calibrated `moeving-profile-v1` JSON profile and one routed-step
+  `.npz` archive at policy construction.
+- It calls `MoevingEvaluator` and the warm-start optimizer, aligns the target
+  placement to current slots, and emits a `StairPlan`-compatible plan with
+  explicit source rank and source slot coordinates.
+- It returns the same P2L mapping shape and dtype expected by the existing
+  asynchronous EPLB transfer worker, so weight movement uses the existing HIXL
+  or Gloo path.
+- It leaves `predicted_mean_ratios` NaN for unchanged layers and records a
+  load-imbalance ratio for changed layers; the ratio is not used by the
+  optimizer's acceptance rule.
+
+The trace archive uses:
+
+```text
+routes_lxk  int array [layers, tokens, top_k]
+home_x      optional int array [tokens]
+```
+
+If `home_x` is omitted, the reference trace constructor uses contiguous token
+blocks across ranks and requires `tokens` to be divisible by the EPLB rank
+count. The policy validates that the trace layer count, expert count, and
+top-k match the current EPLB model and mapping.
+
+A route array captured from a request has shape `[tokens, layers, top_k]`;
+transpose it to `[layers, tokens, top_k]` before saving `routes_lxk`. The
+current request API does not expose each token's source rank, so a real
+multi-rank capture must add a valid `home_x` vector; a single-source smoke test
+can use `home_x=np.zeros(tokens, dtype=np.int64)` for diagnostics only, but that
+does not model multi-rank traffic and must not be used to claim placement
+quality.
+
+Both files must be readable by every EPLB worker process.
+The policy is configured through `additional_config.eplb_config.moeving_config`:
+
+| Field | Default | Description |
+| --- | --- | --- |
+| `profile_path` | `None` | `.json` platform profile; required when `policy="moeving"` |
+| `trace_path` | `None` | `.npz` routed trace; required when `policy="moeving"` |
+| `hidden_size` | `None` | model hidden size; required for Dispatch/Combine row bytes |
+| `activation_dtype_bytes` | `2` | Dispatch payload bytes per hidden element |
+| `output_dtype_bytes` | `2` | Combine payload bytes per hidden element |
+| `max_evaluations` | `4096` | optimizer candidate-evaluation budget |
+| `max_passes` | `8` | maximum warm-start swap passes |
+| `allow_full_sweep` | `true` | allow the exhaustive cross-rank fallback after critical-rank candidates |
+
+Example:
+
+```bash
+vllm serve /models/Qwen3-30B-A3B-W8A8 \
+  --tensor-parallel-size 16 \
+  --enable-expert-parallel \
+  --enable-eplb \
+  --eplb-config.policy moeving \
+  --additional-config '{
+    "eplb_config": {
+      "moeving_config": {
+        "profile_path": "/data/moeving/profile.json",
+        "trace_path": "/data/moeving/routes.npz",
+        "hidden_size": 2048
+      }
+    }
+  }'
+```
+
+The dtype byte fields must match the actual communication payload; a
+quantized Dispatch path may not use BF16-sized rows. This adapter does not yet
+capture live routes or react to drift; replacing a fixed trace with live
+window capture is the next runtime task.
+
 ## Profile schema
 
 `MoevingPlatformProfile.from_json` loads a strict `moeving-profile-v1` file:
@@ -215,18 +303,20 @@ batch and hardware conditions.
 - The optimizer improves an intentionally skewed placement, preserves equal
   capacity, and never returns a placement worse than its warm start.
 - A profile survives JSON/dict round-trip and rejects unknown schema or keys.
+- The policy adapter rejects redundant-expert maps and emits explicit source
+  coordinates that match the current placement.
 
 ## Next steps
 
-1. Capture logical routed traces on an Ascend A3 single-node EP8 deployment for
-   a fixed model, quantization format, and MoE backend.
+1. Capture logical routed traces on a single-node Ascend A3 EP deployment (EP16
+   when all dual-die devices are visible, or EP8 with an eight-die allocation)
+   for a fixed model, quantization format, and MoE backend.
 2. Calibrate `StairComputeModel` and a staged MC2 or AllToAll communication
    operator; keep per-backend profiles separate and record provenance.
 3. Add a production lowering contract that matches the selected Ascend
    communication path, including its destination-row semantics.
-4. Implement an `AbstractEplbPolicy` adapter that consumes the existing
-   `AscendEplbStats` window, runs the optimizer in the existing CPU planning
-   subprocess, and emits explicit source/slot movement plans.
+4. Replace the fixed `.npz` trace with live routed-trace capture and
+   window aggregation in `AscendEplbStats`.
 5. Validate predicted placement ordering against measured NPU step latency
    before connecting the policy to online rearrangement.
 

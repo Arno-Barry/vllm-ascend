@@ -6,6 +6,7 @@
 from .evaluator import LayerEvaluation, MoevingEvaluator, StepEvaluation
 from .models import CommunicationModel, ComputeModel, FlowCommModel, StairComputeModel
 from .optimizer import SearchConfig, SearchResult, optimize
+from .plan import PlacementPlan, build_placement_plan, owners_from_physical_map
 from .profile import (
     MOEVING_PROFILE_SCHEMA,
     FlowCommProfile,
@@ -28,11 +29,14 @@ __all__ = [
     "MoEModelSpec",
     "MoevingEvaluator",
     "MoevingPlatformProfile",
+    "PlacementPlan",
     "RoutedStepTrace",
     "SearchConfig",
     "SearchResult",
     "StairComputeModel",
     "StairComputeProfile",
     "StepEvaluation",
+    "build_placement_plan",
     "optimize",
+    "owners_from_physical_map",
 ]

@@ -24,6 +24,7 @@ from vllm_ascend.distributed.eplb.eplb_state import (
 )
 from vllm_ascend.distributed.eplb.explicit_transfer import stage_explicit_layer_transfer
 from vllm_ascend.distributed.eplb.policy import AscendEplbStats
+from vllm_ascend.distributed.eplb.policy.moeving import MoevingEplbPolicy
 from vllm_ascend.distributed.eplb.policy.stair import StairEplbPolicy, StairPlan
 
 
@@ -166,10 +167,10 @@ def _plan(state, model, stream, epoch, group):
         return _PlanOutcome(old, policy_error=staging_error)
     try:
         if cpu_stats is not None:
-            # STAIR coordinates rank-local subprocesses on the worker's CPU group.
-            # The upstream isolated policy process has no process group.
+            # Plan-based policies run in the worker so they can coordinate on
+            # its CPU group; the upstream isolated policy process has none.
             cpu_stats.cpu_group = group
-            if isinstance(state.policy, StairEplbPolicy):
+            if isinstance(state.policy, (StairEplbPolicy, MoevingEplbPolicy)):
                 result = state.policy.plan_for_worker(cpu_stats, old)
                 target, sources = result.mapping, result.plan
             else:

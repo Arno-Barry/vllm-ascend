@@ -528,7 +528,8 @@ class AscendEplbState(_eplb_state.EplbState):
         policy_name = self.parallel_config.eplb_config.policy or "stair"
         config = ascend_config._ASCEND_CONFIG
         stair_config = config.eplb_config.stair_config if config is not None else ascend_config.StairConfig()
-        return create_eplb_policy(policy_name, stair_config)
+        moeving_config = config.eplb_config.moeving_config if config is not None else ascend_config.MoevingConfig()
+        return create_eplb_policy(policy_name, stair_config, moeving_config)
 
     @property
     def uses_custom_load_stats(self) -> bool:

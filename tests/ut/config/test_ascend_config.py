@@ -776,6 +776,27 @@ class TestAscendConfig(TestBase):
             with self.subTest(path=invalid_path), self.assertRaisesRegex(ValueError, "expert_placement_path"):
                 EplbConfig(expert_placement_path=invalid_path)
 
+    def test_moeving_config_parsing_and_validation(self):
+        config = EplbConfig.from_additional_config(
+            {
+                "moeving_config": {
+                    "profile_path": "  /tmp/profile.json  ",
+                    "trace_path": "  /tmp/trace.npz  ",
+                    "hidden_size": 2048,
+                    "max_evaluations": 8,
+                }
+            }
+        )
+        self.assertEqual(config.moeving_config.profile_path, "/tmp/profile.json")
+        self.assertEqual(config.moeving_config.trace_path, "/tmp/trace.npz")
+        self.assertEqual(config.moeving_config.hidden_size, 2048)
+        self.assertEqual(config.moeving_config.max_evaluations, 8)
+        for invalid in ("profile.txt", "trace.npz", " profile.txt ", "/tmp/"):
+            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                EplbConfig.from_additional_config({"moeving_config": {"profile_path": invalid}})
+        with self.assertRaises(ValueError):
+            EplbConfig.from_additional_config({"moeving_config": {"hidden_size": 0}})
+
     def test_stair_config_defaults_and_overrides(self):
         defaults = EplbConfig().stair_config
         config = EplbConfig(stair_config={"rank_transfer_limit": 2, "load_risk_quantile": 0.9})
@@ -892,7 +913,7 @@ class TestAscendConfig(TestBase):
                 EplbConfig(stair_config={name: 0})
 
     def test_eplb_config_rejects_policy_selection(self):
-        for policy in ("default", "stair"):
+        for policy in ("default", "stair", "moeving"):
             with self.subTest(policy=policy), self.assertRaises(ValueError):
                 EplbConfig(**{"policy": policy})
 
@@ -3470,6 +3491,27 @@ class TestEplbConfig(TestBase):
     def test_allows_v2_stair_config(self):
         eplb_config = EplbConfig.from_additional_config({"stair_config": {"rank_transfer_limit": 2}})
         self.assertEqual(eplb_config.stair_config.rank_transfer_limit, 2)
+
+    def test_moeving_requires_profile_trace_hidden_size_and_single_copy(self):
+        config = self._vllm_config()
+        config.parallel_config.eplb_config.policy = "moeving"
+        with self.assertRaisesRegex(ValueError, "moeving_config fields"):
+            self._validate({}, config)
+
+        valid = {
+            "moeving_config": {
+                "profile_path": "/tmp/profile.json",
+                "trace_path": "/tmp/routes.npz",
+                "hidden_size": 2048,
+            }
+        }
+        config.parallel_config.eplb_config.num_redundant_experts = 16
+        with self.assertRaisesRegex(ValueError, "single-copy placements"):
+            self._validate(valid, config)
+
+        config.parallel_config.eplb_config.num_redundant_experts = 0
+        ascend_config = self._validate(valid, config)
+        self.assertEqual(ascend_config.eplb_config.moeving_config.trace_path, "/tmp/routes.npz")
 
     def test_expert_placement_path(self):
         config = self._vllm_config()

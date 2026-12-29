@@ -80,8 +80,8 @@ def test_parallel_and_vllm_config_keep_upstream_validation():
     )
 
 
-def test_eplb_policy_config_supports_stair_and_default():
-    for name, expected in ((None, "stair"), ("stair", "stair"), ("default", "default")):
+def test_eplb_policy_config_supports_stair_default_and_moeving():
+    for name, expected in ((None, "stair"), ("stair", "stair"), ("default", "default"), ("moeving", "moeving")):
         config = EPLBConfig(policy=name, communicator="hixl")
         assert config.policy == name
         NPUPlatform.check_and_update_eplb_config(SimpleNamespace(eplb_config=config))
