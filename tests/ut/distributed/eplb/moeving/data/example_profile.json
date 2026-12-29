@@ -1,0 +1,16 @@
+{
+  "schema": "moeving-profile-v1",
+  "name": "test-profile",
+  "hardware": "Ascend910_93",
+  "moe_backend": "MC2",
+  "compute": {
+    "base_ns": 0.0,
+    "tile_tokens": 2,
+    "concurrent_tiles": 1,
+    "wave_ns": 10.0
+  },
+  "comm": {
+    "startup_ns": 0.0,
+    "bandwidth_bytes_per_ns": 1000000000.0
+  }
+}
