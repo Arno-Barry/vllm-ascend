@@ -3,6 +3,7 @@
 This section provides guides for benchmarking, performance tuning, profiling, and debugging vLLM Ascend.
 
 - **[Performance Benchmark](performance_benchmark.md)** — Benchmarking guide
+- **[MoEving A3 Validation Runbook](moeving_a3_test.md)** — Trace capture, profile fitting, placement ranking gate, and fixed-trace A/B workflow
 - **[Optimization and Tuning](optimization_and_tuning.md)** — Performance optimization
 - **[KV Cache Pool Troubleshooting](kv_cache_pool_troubleshooting.md)** — Fault isolation, error codes, and performance checks for KV Cache Pool and PD disaggregation
 - **[Service Profiling Guide](service_profiling_guide.md)** — Service profiling

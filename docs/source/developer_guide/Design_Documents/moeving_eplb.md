@@ -13,6 +13,8 @@ optimization into a platform-aware evaluator and an evaluator-guided optimizer.
 Ascend needs its own calibrated operators because the paper's packaged
 platforms target GPU fused kernels and NVLink/PCIe fabrics.
 
+For the executable A3 procedure, see the [MoEving A3 Validation Runbook](../performance_and_debug/moeving_a3_test.md).
+
 ## Phase-1 scope
 
 In scope:
